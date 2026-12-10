@@ -1,0 +1,25 @@
+name: Owlwatch CI plan
+description: >-
+  Ask Owlwatch which of this run's jobs it can leave out (a merge queue
+  candidate passed them on this commit, say), and run every job when it
+  cannot ask.
+inputs:
+  server:
+    description: The Owlwatch server's public origin.
+    required: false
+    default: https://hooks.owlwatch.sh
+  timeout:
+    description: >-
+      Seconds to wait for each answer, at most 60. Connecting is allowed 2 s
+      of it, and a failed ask is tried once more.
+    required: false
+    default: '10'
+outputs:
+  skip:
+    description: >-
+      The ids of the jobs this run leaves out, as a JSON array of strings.
+      Always a JSON array: `[]`, run everything, whenever Owlwatch could not
+      be asked or its answer could not be read.
+runs:
+  using: node24
+  main: index.js
