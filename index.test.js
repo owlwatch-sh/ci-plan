@@ -120,6 +120,10 @@ test('main: the answer is the output, asked once with the token for the server o
     assert.match(got.log, /::notice title=Owlwatch CI plan::Leaves out test-linux, build/)
     assert.match(got.summary, /\| `test-linux` \| reused: candidate 7's run on commit abc1234/)
     assert.match(got.summary, /\| `test-windows` \| runs: image changed \|/)
+    // And one line per job in the log, each starting with its id.
+    assert.match(got.log, /^build: reused: candidate 7$/m)
+    assert.match(got.log, /^test-linux: reused: candidate 7's run on commit abc1234, tree def5678$/m)
+    assert.match(got.log, /^test-windows: runs: image changed$/m)
   } finally {
     await s.close()
   }
@@ -130,7 +134,28 @@ test('main: an empty answer runs everything, said as Owlwatch leaving nothing ou
   try {
     const got = await run(s.env())
     assert.equal(got.output, 'skip=[]\n')
-    assert.match(got.log, /::notice title=Owlwatch CI plan::Every job runs: Owlwatch left nothing out/)
+    assert.match(got.log, /::notice title=Owlwatch CI plan::Every job runs: Owlwatch left nothing out\n$/)
+  } finally {
+    await s.close()
+  }
+})
+
+test('main: why Owlwatch left nothing out is said, for the run and for each job', async () => {
+  const s = await stub([
+    { skip: [], why: 'no reuse offer for commit abc1234: no merge queue candidate passed it here' },
+    { skip: [], reasons: { check: 'runs: image-unknown: the runner image is not known (image not recorded)', suite: 'runs: needed-by-run: a job that runs needs it\n::error::x' } },
+  ])
+  try {
+    let got = await run(s.env())
+    assert.equal(got.output, 'skip=[]\n')
+    assert.match(got.log, /::notice title=Owlwatch CI plan::Every job runs: Owlwatch left nothing out: no reuse offer for commit abc1234: no merge queue candidate passed it here\n/)
+    assert.match(got.summary, /Every job runs: Owlwatch left nothing out: no reuse offer/)
+    got = await run(s.env())
+    assert.equal(got.output, 'skip=[]\n')
+    assert.match(got.log, /^check: runs: image-unknown: the runner image is not known \(image not recorded\)$/m)
+    // A reason is one line, and can never start a workflow command.
+    assert.match(got.log, /^suite: runs: needed-by-run: a job that runs needs it ::error::x$/m)
+    assert.doesNotMatch(got.log, /^::error/m)
   } finally {
     await s.close()
   }
@@ -207,11 +232,13 @@ test('a malformed answer runs everything, and is not asked again', async () => {
 
 test('reasons that do not read as reasons are dropped; the skip list stands', () => {
   assert.deepEqual(parseAnswer(JSON.stringify({ skip: ['a'], reasons: ['x'] })).skip, ['a'])
-  const got = parseAnswer(JSON.stringify({ skip: ['a', 'a', 'constructor'], reasons: { a: 'reused', b: 3, 'not an id': 'x', c: 'x'.repeat(400) } }))
+  const got = parseAnswer(JSON.stringify({ skip: ['a', 'a', 'constructor'], reasons: { a: 'reused', b: 3, 'not an id': 'x', c: 'x'.repeat(900) }, why: 'y'.repeat(900) }))
   assert.deepEqual(got.skip, ['a', 'constructor'])
   assert.deepEqual(Object.keys(got.reasons).sort(), ['a', 'c'])
-  assert.equal(got.reasons.c.length, 300)
+  assert.equal(got.reasons.c.length, 500)
+  assert.equal(got.because.length, 500)
   assert.equal(got.reasons.constructor, undefined)
+  assert.equal(parseAnswer(JSON.stringify({ skip: [], why: 3 })).because, '')
 })
 
 test('no id-token permission: everything runs, naming the fix, nothing asked', async () => {
