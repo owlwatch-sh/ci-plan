@@ -48,8 +48,13 @@ answer that is not a list of job ids: the step logs one warning saying why,
 outputs `[]`, and succeeds. A failed ask to connect, or a server error, is
 tried once more first; a refusal (4xx) is not. And if the job fails or is
 killed anyway, each gated job's condition runs it: only a gate that succeeded
-and named the job leaves it out. The step summary lists each gated job with
-why it runs or was left out.
+and named the job leaves it out.
+
+**It says why.** The log has one line per gated job, `<job>: reused:
+candidate 3's run …` or `<job>: runs: <reason> (…)`, and the step summary the
+same as a table. When Owlwatch could judge no job at all (a pull request's
+run, no merge queue candidate passed this commit), the notice says why:
+`Every job runs: Owlwatch left nothing out: <why>`.
 
 Inputs:
 
