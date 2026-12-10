@@ -100,9 +100,14 @@ async function idToken(env, audience, timeout) {
   return value
 }
 
+// A reason is one line of the log and one cell of the summary.
+const MAX_REASON = 500
+
 // parseAnswer reads the server's answer (server.PlanAnswer): `skip`, the job
-// ids to leave out, which must be exactly that, and `reasons`, why each
-// gated job runs or not, kept only where it reads as one.
+// ids to leave out, which must be exactly that; `reasons`, why each gated job
+// runs or was left out; and `why`, why no job could be judged at all (the
+// run is not one Owlwatch leaves anything out of, or nothing offers to),
+// each kept only where it reads as one.
 function parseAnswer(body) {
   let parsed
   try {
@@ -122,10 +127,11 @@ function parseAnswer(body) {
   const r = parsed.reasons
   if (r && typeof r === 'object' && !Array.isArray(r)) {
     for (const [id, why] of Object.entries(r)) {
-      if (JOB_ID.test(id) && typeof why === 'string') reasons[id] = why.slice(0, 300)
+      if (JOB_ID.test(id) && typeof why === 'string') reasons[id] = why.slice(0, MAX_REASON)
     }
   }
-  return { skip: [...new Set(skip)], reasons }
+  const because = typeof parsed.why === 'string' ? parsed.why.slice(0, MAX_REASON) : ''
+  return { skip: [...new Set(skip)], reasons, because }
 }
 
 // ask is one POST /ci/plan (server.CIPlanPath). A failure to connect or a
@@ -157,7 +163,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // (why), so the run runs every job.
 async function plan(env, { wait = sleep } = {}) {
   const { ms, note } = timeoutMs(env)
-  const everything = (why) => ({ skip: [], reasons: Object.create(null), why, note })
+  const everything = (why) => ({ skip: [], reasons: Object.create(null), because: '', why, note })
   let server
   try {
     server = serverURL(env.INPUT_SERVER || DEFAULT_SERVER)
@@ -186,7 +192,7 @@ const cell = (s) => String(s).replace(/[|\r\n]/g, ' ')
 // log is where the step's workflow commands go: stdout, or a test's buffer.
 const stdout = (s) => process.stdout.write(s)
 
-function writeOutputs(env, { skip, reasons, why, note }, log = stdout) {
+function writeOutputs(env, { skip, reasons, because, why, note }, log = stdout) {
   // Belt and braces: whatever reached here, the output is a JSON array of job
   // ids.
   const ids = Array.isArray(skip) && skip.every((id) => typeof id === 'string' && JOB_ID.test(id)) ? skip : []
@@ -194,14 +200,18 @@ function writeOutputs(env, { skip, reasons, why, note }, log = stdout) {
   if (note) log(`::warning title=${TITLE}::${oneLine(note)}\n`)
   const said = why ? `Every job runs: ${why}`
     : ids.length ? `Leaves out ${ids.join(', ')}`
-      : 'Every job runs: Owlwatch left nothing out'
+      : `Every job runs: Owlwatch left nothing out${because ? `: ${because}` : ''}`
   log(`::${why ? 'warning' : 'notice'} title=${TITLE}::${oneLine(said)}\n`)
+  // One line per job, each starting with its id, so no reason can begin a
+  // workflow command.
+  const jobs = [...new Set([...ids, ...Object.keys(reasons || {})])].sort()
+  const planOf = (id) => (reasons && reasons[id]) || (ids.includes(id) ? 'left out' : 'runs')
+  for (const id of jobs) log(`${id}: ${oneLine(planOf(id))}\n`)
   if (!env.GITHUB_STEP_SUMMARY) return
   const summary = [`### ${TITLE}`, '', cell(said)]
-  const jobs = [...new Set([...ids, ...Object.keys(reasons || {})])].sort()
   if (jobs.length) {
     summary.push('', '| Job | Plan |', '|---|---|')
-    for (const id of jobs) summary.push(`| \`${id}\` | ${cell((reasons && reasons[id]) || (ids.includes(id) ? 'left out' : 'runs'))} |`)
+    for (const id of jobs) summary.push(`| \`${id}\` | ${cell(planOf(id))} |`)
   }
   try {
     fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n')
@@ -217,7 +227,7 @@ async function main(env = process.env, { log = stdout, ...opts } = {}) {
   try {
     result = await plan(env, opts)
   } catch (e) {
-    result = { skip: [], reasons: Object.create(null), why: `unexpected error: ${e && e.message}`, note: '' }
+    result = { skip: [], reasons: Object.create(null), because: '', why: `unexpected error: ${e && e.message}`, note: '' }
   }
   try {
     writeOutputs(env, result, log)
